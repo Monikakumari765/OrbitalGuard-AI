@@ -55,7 +55,9 @@ function App() {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('orbitalguard_token'))
   const [user, setUser] = useState<User | null>(() => {
+    if (!localStorage.getItem('orbitalguard_token')) return null
     try { return JSON.parse(localStorage.getItem('orbitalguard_user') ?? 'null') as User | null } catch { return null }
   })
   const [authMessage, setAuthMessage] = useState('')
@@ -73,8 +75,10 @@ function App() {
     setEmail((current) => current || savedEmail)
     localStorage.removeItem('orbitalguard_token')
     localStorage.removeItem('orbitalguard_user')
+    setToken(null)
     setUser(null)
     setWatchlist([])
+    setTelemetry(null)
     setWatchMessage('')
     setAuthMode('login')
     setAuthMessage('Your session expired. Sign in again to sync your watchlist.')
@@ -87,6 +91,7 @@ function App() {
   }, [])
 
   const navigate = (next: ViewPath) => {
+    if (!user && (next === '/catalog' || next === '/analytics')) next = '/watchlist'
     if (window.location.pathname !== next) window.history.pushState({}, '', next)
     setRoute(next)
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -138,6 +143,7 @@ function App() {
       if (!response.ok || !data.user || !data.access_token) throw new Error(data.detail ?? 'Unable to sign in')
       localStorage.setItem('orbitalguard_token', data.access_token)
       localStorage.setItem('orbitalguard_user', JSON.stringify(data.user))
+      setToken(data.access_token)
       setUser(data.user); setPassword(''); setAuthMessage(`Signed in as ${data.user.email}`)
     } catch (error) { setAuthMessage(error instanceof Error ? error.message : 'Authentication failed') }
     finally { setBusy(false) }
@@ -223,7 +229,8 @@ function App() {
 
   const signOut = () => {
     localStorage.removeItem('orbitalguard_token'); localStorage.removeItem('orbitalguard_user')
-    setUser(null); setWatchlist([]); setAuthMessage('Session ended')
+    setToken(null)
+    setUser(null); setWatchlist([]); setTelemetry(null); setAuthMessage('Session ended')
   }
 
   return (
@@ -242,40 +249,40 @@ function App() {
         <div className="top-actions"><div className="utc-clock" title={`Catalog source: ${connection}`}><span className={`live-dot ${connection === 'SIM' ? 'dot-sim' : connection === 'CACHED' || connection === 'MIXED' ? 'dot-cached' : connection === 'OFFLINE' ? 'dot-offline' : ''}`} /> {connection}<small>UTC {lastUpdate}</small></div><button className="avatar" onClick={() => navigate('/watchlist')} aria-label="Operator profile"><Icon name="user" size={17} /></button></div>
       </header>
 
-      {route !== '/' && <TelemetryFeed kpIndex={kpIndex} onTelemetry={updateTelemetry} />}
+      {route !== '/' && user && token && <TelemetryFeed token={token} kpIndex={kpIndex} onTelemetry={updateTelemetry} onAuthExpired={expireSession} />}
       {route === '/' && <>
       <section className="page-heading" id="top">
         <div><div className="eyebrow"><span className="eyebrow-line" /> ORBITAL INTELLIGENCE</div><h1>Mission <em>Control</em></h1><p>Satellite positions and close-approach screening.</p></div>
-        <div className="heading-meta"><span className="meta-label">OBJECTS</span><strong>{satellites.length.toLocaleString()} <small>/ {telemetry?.catalog_limit ?? 1000}</small></strong><span className="meta-muted">{lastUpdate} UTC</span></div>
+        <div className="heading-meta"><span className="meta-label">{user ? 'OBJECTS' : 'PUBLIC PREVIEW'}</span><strong>{satellites.length.toLocaleString()} <small>/ {user ? telemetry?.catalog_limit ?? 1000 : '12'}</small></strong><span className="meta-muted">{lastUpdate} UTC</span></div>
       </section>
 
       <section className="overview-strip">
-        <div className="overview-cell"><span className="overview-icon cyan"><Icon name="satellite" /></span><div><small>OBJECTS IN SNAPSHOT</small><strong>{satellites.length.toLocaleString()} <i>OF {telemetry?.catalog_limit ?? 1000}</i></strong></div><span className="overview-status snapshot-label">{satellites.length >= (telemetry?.catalog_limit ?? 1000) ? 'TARGET REACHED' : `${Math.max(0, (telemetry?.catalog_limit ?? 1000) - satellites.length).toLocaleString()} TO TARGET`}</span></div>
-        <div className="overview-cell"><span className="overview-icon amber"><Icon name="pulse" /></span><div><small>CURRENT PROXIMITY PAIRS</small><strong className={conjunctions.length ? 'text-amber' : ''}>{conjunctions.length.toLocaleString()} <i>WITHIN 50 KM</i></strong></div><span className="overview-status snapshot-label">{telemetry ? 'CURRENT' : 'WAITING'}</span></div>
-        <div className="overview-cell"><span className="overview-icon red"><Icon name="shield" /></span><div><small>HIGH PROXIMITY PAIRS</small><strong className={highProximityCount ? 'text-red' : ''}>{highProximityCount.toLocaleString()} <i>OF {conjunctions.length}</i></strong></div><span className="overview-status">{moderateProximityCount} MOD · {lowProximityCount} LOW</span></div>
+        <div className="overview-cell"><span className="overview-icon cyan"><Icon name="satellite" /></span><div><small>{user ? 'OBJECTS IN SNAPSHOT' : 'SAMPLE OBJECTS'}</small><strong>{satellites.length.toLocaleString()} <i>OF {user ? telemetry?.catalog_limit ?? 1000 : 12}</i></strong></div><span className="overview-status snapshot-label">{user ? 'FULL CATALOG' : 'PREVIEW'}</span></div>
+        <div className="overview-cell"><span className="overview-icon amber"><Icon name="pulse" /></span><div><small>{user ? 'CURRENT PROXIMITY PAIRS' : 'PROXIMITY SCREENING'}</small><strong className={user && conjunctions.length ? 'text-amber' : ''}>{user ? `${conjunctions.length.toLocaleString()} ` : 'LOCKED'}<i>{user ? 'WITHIN 50 KM' : 'SIGN IN TO VIEW'}</i></strong></div><span className="overview-status snapshot-label">{user ? telemetry ? 'CURRENT' : 'WAITING' : 'ACCOUNT ACCESS'}</span></div>
+        <div className="overview-cell"><span className="overview-icon red"><Icon name="shield" /></span><div><small>{user ? 'HIGH PROXIMITY PAIRS' : 'RISK ASSESSMENT'}</small><strong className={user && highProximityCount ? 'text-red' : ''}>{user ? `${highProximityCount.toLocaleString()} ` : 'LOCKED'}<i>{user ? `OF ${conjunctions.length}` : 'SIGN IN TO VIEW'}</i></strong></div><span className="overview-status">{user ? `${moderateProximityCount} MOD · ${lowProximityCount} LOW` : 'PRIVATE DATA'}</span></div>
       </section>
 
       <section className="main-grid">
         <div className="globe-card glass-card">
           <div className="panel-topline"><div><span className="section-kicker">ORBITAL VIEW</span><h2>Earth &amp; Constellation</h2></div><div className="view-badges"><span className={`badge-live ${connection === 'SIM' ? 'badge-sim' : connection === 'CACHED' || connection === 'MIXED' ? 'badge-cached' : connection === 'OFFLINE' ? 'badge-offline' : ''}`}><span className={`live-dot ${connection === 'SIM' ? 'dot-sim' : connection === 'CACHED' || connection === 'MIXED' ? 'dot-cached' : connection === 'OFFLINE' ? 'dot-offline' : ''}`} /> {connection}</span><button className="icon-button" title="Interactive globe"><Icon name="orbit" /></button></div></div>
-          <div className="globe-wrap"><Suspense fallback={<div className="globe-loading">Loading globe…</div>}><EarthGlobe kpIndex={kpIndex} onTelemetry={updateTelemetry} /></Suspense><div className="globe-label globe-label-bottom"><span><i className="legend-dot cyan-dot" /> OBJECTS</span><span><i className="legend-dot red-dot" /> PROXIMITY PAIRS</span></div><div className="globe-orbit-ring" /></div>
+          <div className="globe-wrap"><Suspense fallback={<div className="globe-loading">Loading globe…</div>}><EarthGlobe key={user && token ? token : 'public-preview'} token={user ? token : null} kpIndex={kpIndex} onTelemetry={updateTelemetry} onAuthExpired={expireSession} /></Suspense><div className="globe-label globe-label-bottom"><span><i className="legend-dot cyan-dot" /> OBJECTS</span><span><i className="legend-dot red-dot" /> PROXIMITY PAIRS</span></div><div className="globe-orbit-ring" /></div>
         </div>
 
         <aside className="side-stack">
           <section className="weather-card glass-card">
             <div className="panel-topline compact"><div><span className="section-kicker">SPACE WEATHER</span><h2>Geomagnetic Storm</h2></div><span className={`kp-badge ${activeKpIndex >= 6 ? 'kp-severe' : activeKpIndex >= 4 ? 'kp-active' : ''}`}>Kp {activeKpIndex.toFixed(1)}</span>{kpIndex !== null && <button className="kp-live-reset" onClick={() => setKpIndex(null)}>RESET Kp INPUT</button>}</div>
             <div className="weather-reading"><div className="weather-icon"><Icon name="weather" size={22} /></div><div><strong>{activeKpIndex >= 6 ? 'SEVERE' : activeKpIndex >= 4 ? 'ACTIVE' : 'QUIET'}</strong><small title={telemetry?.kp_data_source === 'noaa' ? 'Live NOAA planetary K-index' : telemetry?.kp_data_source === 'noaa-stale' ? 'Cached NOAA Kp value' : 'Fallback Kp value'}>{kpIndex !== null ? 'SCENARIO' : telemetry?.kp_data_source === 'noaa' ? 'NOAA LIVE' : telemetry?.kp_data_source === 'noaa-stale' ? 'NOAA CACHED' : 'FALLBACK'}</small></div><span className="weather-spark">⌁</span></div>
-            <div className="slider-labels"><span>QUIET</span><span>MINOR</span><span>SEVERE</span></div><input aria-label="NOAA geomagnetic storm Kp index" className="storm-slider" type="range" min="0" max="9" step="0.1" value={activeKpIndex} onChange={(event) => setKpIndex(Number(event.target.value))} style={{ '--slider-progress': `${(activeKpIndex / 9) * 100}%` } as React.CSSProperties} /><div className="scale-numbers"><span>0</span><span>3</span><span>5</span><span>7</span><span>9</span></div>
+            <div className="slider-labels"><span>QUIET</span><span>MINOR</span><span>SEVERE</span></div><input aria-label="NOAA geomagnetic storm Kp index" className="storm-slider" type="range" min="0" max="9" step="0.1" value={activeKpIndex} disabled={!user} onChange={(event) => setKpIndex(Number(event.target.value))} style={{ '--slider-progress': `${(activeKpIndex / 9) * 100}%` } as React.CSSProperties} /><div className="scale-numbers"><span>0</span><span>3</span><span>5</span><span>7</span><span>9</span></div>
           </section>
 
           <section className="risk-card glass-card">
-            <div className="panel-topline compact"><div><span className="section-kicker">ORBITAL SCREENING</span><h2>Current Proximity Pairs</h2></div><span className="count-pill">{conjunctions.length}</span></div>
-            <div className="alert-list">
+            <div className="panel-topline compact"><div><span className="section-kicker">ORBITAL SCREENING</span><h2>Current Proximity Pairs</h2></div><span className="count-pill">{user ? conjunctions.length : '—'}</span></div>
+            {!user ? <AccessRequired onSignIn={() => navigate('/watchlist')} compact /> : <div className="alert-list">
               {conjunctions.length === 0 ? <div className="empty-alert"><span className="empty-check"><Icon name="shield" size={18} /></span><strong>No pairs within 50 km</strong></div> : conjunctions.map((alert: Conjunction, index) => <article className="alert-item" key={`${alert.sat1_name}-${alert.sat2_name}-${index}`}>
                 <div className="alert-head"><span className={`risk-indicator ${alert.proximity_level.toLowerCase()}`} /><div className="alert-names"><strong>{alert.sat1_name}</strong><span>↔</span><strong>{alert.sat2_name}</strong></div><span className={`risk-badge ${alert.proximity_level.toLowerCase()}`}>{alert.proximity_level} PROXIMITY</span></div>
                 <div className="alert-metrics"><div><small>CURRENT SEPARATION</small><strong>{alert.separation_km.toFixed(4)} <i>km</i></strong></div><div><small>RELATIVE SPEED</small><strong>{alert.relative_velocity_kms.toFixed(4)} <i>km/s</i></strong></div></div>
               </article>)}
-            </div>
+            </div>}
           </section>
         </aside>
       </section>
@@ -293,8 +300,8 @@ function App() {
       </section>
       </>}
 
-      {route === '/catalog' && <CatalogView satellites={satellites} catalogSource={telemetry?.data_source} watchlist={watchlist} onTrack={trackNorad} busy={busy} />}
-      {route === '/analytics' && <AnalyticsView />}
+      {route === '/catalog' && (user ? <CatalogView satellites={satellites} catalogSource={telemetry?.data_source} watchlist={watchlist} onTrack={trackNorad} busy={busy} /> : <AccessRequired onSignIn={() => navigate('/watchlist')} />)}
+      {route === '/analytics' && (user ? <AnalyticsView token={token} /> : <AccessRequired onSignIn={() => navigate('/watchlist')} />)}
       {route === '/watchlist' && <ProfileView user={user} watchlist={watchlist} satellites={satellites} authMode={authMode} setAuthMode={setAuthMode} email={email} setEmail={setEmail} password={password} setPassword={setPassword} authMessage={authMessage} watchMessage={watchMessage} busy={busy} removingNoradIds={removingNoradIds} query={query} setQuery={setQuery} selectedSatellite={selectedSatellite} setSelectedSatellite={setSelectedSatellite} isDropdownOpen={isDropdownOpen} setIsDropdownOpen={setIsDropdownOpen} onAuth={handleAuth} onSignOut={signOut} onTrack={trackNorad} onRemove={removeWatchlistEntry} onResetPicker={resetSatellitePicker} />}
 
       <footer className="footer"><span><span className="brand-mini"><Icon name="orbit" size={14} /></span> ORBITALGUARD</span><span>RESEARCH USE ONLY</span></footer>
@@ -304,7 +311,7 @@ function App() {
 
 export default App
 
-function TelemetryFeed({ kpIndex, onTelemetry }: { kpIndex: number | null; onTelemetry: (data: Telemetry) => void }) {
+function TelemetryFeed({ token, kpIndex, onTelemetry, onAuthExpired }: { token: string; kpIndex: number | null; onTelemetry: (data: Telemetry) => void; onAuthExpired: () => void }) {
   useEffect(() => {
     let active = true
     let socket: WebSocket | null = null
@@ -318,7 +325,8 @@ function TelemetryFeed({ kpIndex, onTelemetry }: { kpIndex: number | null; onTel
       inFlight = true
       try {
         const query = kpIndex == null ? '' : `?kp_index=${kpIndex}&kp_storm_index=${kpIndex}`
-        const response = await fetch(`${API_BASE}/api/telemetry${query}`, { cache: 'no-store' })
+        const response = await fetch(`${API_BASE}/api/telemetry${query}`, { cache: 'no-store', headers: { Authorization: `Bearer ${token}` } })
+        if (response.status === 401) { onAuthExpired(); return false }
         if (!response.ok) return false
         const data = await response.json() as Telemetry
         if (kpIndex != null) riskOverride.current = data
@@ -335,7 +343,7 @@ function TelemetryFeed({ kpIndex, onTelemetry }: { kpIndex: number | null; onTel
       try {
         socket = new WebSocket(WS_URL)
         const currentSocket = socket
-        socket.onopen = () => { reconnectDelay = 1500; window.clearTimeout(poll) }
+        socket.onopen = () => { reconnectDelay = 1500; socket?.send(JSON.stringify({ token })); window.clearTimeout(poll) }
         socket.onmessage = (event) => {
           try {
             const data = JSON.parse(String(event.data)) as Telemetry
@@ -349,8 +357,9 @@ function TelemetryFeed({ kpIndex, onTelemetry }: { kpIndex: number | null; onTel
             }
           } catch { /* Discard invalid stream frames. */ }
         }
-        socket.onclose = () => {
+        socket.onclose = (event) => {
           if (!active || socket !== currentSocket) return
+          if (event.code === 4401) { onAuthExpired(); return }
           void pollTelemetry()
           retry = window.setTimeout(connect, reconnectDelay)
           reconnectDelay = Math.min(reconnectDelay * 2, 30000)
@@ -383,8 +392,17 @@ function TelemetryFeed({ kpIndex, onTelemetry }: { kpIndex: number | null; onTel
     poll = window.setTimeout(pollTelemetry, 3000)
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => { active = false; document.removeEventListener('visibilitychange', onVisibilityChange); window.clearTimeout(poll); window.clearTimeout(retry); socket?.close() }
-  }, [kpIndex, onTelemetry])
+  }, [token, kpIndex, onTelemetry, onAuthExpired])
   return null
+}
+
+function AccessRequired({ onSignIn, compact = false }: { onSignIn: () => void; compact?: boolean }) {
+  return <div className={`access-required${compact ? ' compact' : ''}`}>
+    <span className="auth-icon"><Icon name="shield" size={19} /></span>
+    <strong>Sign in to view the full orbital picture</strong>
+    <span>The public preview shows a small sample. Your account unlocks the complete catalog and screening data.</span>
+    <button className="primary-button" onClick={onSignIn}>SIGN IN OR CREATE ACCOUNT <Icon name="arrow" size={16} /></button>
+  </div>
 }
 
 function CatalogView({ satellites, catalogSource, watchlist, onTrack, busy }: {
@@ -419,13 +437,13 @@ function CatalogView({ satellites, catalogSource, watchlist, onTrack, busy }: {
   </section>
 }
 
-function AnalyticsView() {
+function AnalyticsView({ token }: { token: string | null }) {
   const [screening, setScreening] = useState<ScreeningSnapshot | null>(null)
   const [message, setMessage] = useState('')
 
   const refreshScreening = useEffectEvent(async () => {
     try {
-      const response = await fetch(`${API_BASE}/api/screening`, { cache: 'no-store' })
+      const response = await fetch(`${API_BASE}/api/screening`, { cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} })
       if (!response.ok) throw new Error('Screening is unavailable')
       const snapshot = await response.json() as ScreeningSnapshot
       setScreening(snapshot)

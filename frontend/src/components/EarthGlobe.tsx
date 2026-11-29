@@ -35,11 +35,14 @@ export type Telemetry = {
   kp_data_source?: 'noaa' | 'noaa-stale' | 'fallback' | 'operator-override'
   kp_storm_index?: number
   kp_index?: number
+  preview_only?: boolean
 }
 
 type EarthGlobeProps = {
   kpIndex: number | null
+  token: string | null
   onTelemetry: (data: Telemetry) => void
+  onAuthExpired: () => void
 }
 
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')
@@ -169,15 +172,18 @@ function makeGlowTexture() {
   return new THREE.CanvasTexture(canvas)
 }
 
-export default function EarthGlobe({ kpIndex, onTelemetry }: EarthGlobeProps) {
+export default function EarthGlobe({ kpIndex, token, onTelemetry, onAuthExpired }: EarthGlobeProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const riskOverrideRef = useRef<Telemetry | null>(null)
   const kpRef = useRef(kpIndex)
   const fetchTelemetryRef = useRef<() => Promise<boolean>>(async () => false)
   const hasMountedKpEffect = useRef(false)
   const callbackRef = useRef(onTelemetry)
+  const authExpiredRef = useRef(onAuthExpired)
+  const tokenRef = useRef(token)
   useEffect(() => { kpRef.current = kpIndex }, [kpIndex])
   useEffect(() => { callbackRef.current = onTelemetry }, [onTelemetry])
+  useEffect(() => { authExpiredRef.current = onAuthExpired }, [onAuthExpired])
 
   useEffect(() => {
     const host = hostRef.current
@@ -359,7 +365,12 @@ export default function EarthGlobe({ kpIndex, onTelemetry }: EarthGlobeProps) {
       requestInFlight = true
       try {
         const query = kpRef.current == null ? '' : `?kp_index=${kpRef.current}&kp_storm_index=${kpRef.current}`
-        const response = await fetch(`${API_BASE}/api/telemetry${query}`, { cache: 'no-store' })
+        const endpoint = tokenRef.current ? '/api/telemetry' : '/api/preview/telemetry'
+        const response = await fetch(`${API_BASE}${endpoint}${tokenRef.current ? query : ''}`, {
+          cache: 'no-store',
+          headers: tokenRef.current ? { Authorization: `Bearer ${tokenRef.current}` } : {},
+        })
+        if (response.status === 401 && tokenRef.current) { authExpiredRef.current(); return false }
         if (!response.ok) throw new Error(`Telemetry request failed (${response.status})`)
         const data = await response.json() as Telemetry
         riskOverrideRef.current = kpRef.current == null ? null : data
@@ -383,13 +394,14 @@ export default function EarthGlobe({ kpIndex, onTelemetry }: EarthGlobeProps) {
       }, delay)
     }
     const connect = () => {
-      if (disposed) return
+      if (disposed || !tokenRef.current) return
       try {
         socket = new WebSocket(WS_URL)
         const currentSocket = socket
         socket.onopen = () => {
           reconnectDelay = 1500
           window.clearTimeout(pollTimer)
+          socket?.send(JSON.stringify({ token: tokenRef.current }))
         }
         socket.onmessage = (event) => {
           try {
@@ -407,11 +419,14 @@ export default function EarthGlobe({ kpIndex, onTelemetry }: EarthGlobeProps) {
           } catch { /* Ignore malformed telemetry frames. */ }
         }
         socket.onerror = () => currentSocket.close()
-        socket.onclose = () => {
+        socket.onclose = (event) => {
           if (socket !== currentSocket || disposed) return
+          if (event.code === 4401) { authExpiredRef.current(); return }
           schedulePolling(0)
-          reconnectTimer = window.setTimeout(connect, reconnectDelay)
-          reconnectDelay = Math.min(reconnectDelay * 2, 30000)
+          if (tokenRef.current) {
+            reconnectTimer = window.setTimeout(connect, reconnectDelay)
+            reconnectDelay = Math.min(reconnectDelay * 2, 30000)
+          }
         }
       } catch {
         reconnectTimer = window.setTimeout(connect, reconnectDelay)
@@ -424,7 +439,7 @@ export default function EarthGlobe({ kpIndex, onTelemetry }: EarthGlobeProps) {
         void fetchTelemetry()
         window.clearTimeout(reconnectTimer)
         schedulePolling(0)
-        connect()
+        if (tokenRef.current) connect()
       }
     }
     wakeBackend()

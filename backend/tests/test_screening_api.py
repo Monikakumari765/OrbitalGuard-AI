@@ -7,6 +7,11 @@ from app.physics.propagator import SAMPLE_TLES
 
 
 def test_screening_route_returns_catalog_provenance(monkeypatch) -> None:
+    monkeypatch.setitem(
+        main.app.dependency_overrides,
+        main._authenticated_user,
+        lambda: main.models.User(id=1, email="operator@example.com", hashed_password="unused"),
+    )
     monkeypatch.setattr(main, "get_cached_tles", lambda: [SAMPLE_TLES[5], SAMPLE_TLES[6]])
     monkeypatch.setattr(
         main,

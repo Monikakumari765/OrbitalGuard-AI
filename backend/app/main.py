@@ -58,6 +58,7 @@ SCREENING_HORIZON_HOURS = 24.0
 SCREENING_STEP_SECONDS = 60
 SCREENING_THRESHOLD_KM = 50.0
 SCREENING_REFRESH_SECONDS = 30 * 60
+PUBLIC_PREVIEW_OBJECTS = 12
 
 class Credentials(BaseModel):
     email: str = Field(min_length=3, max_length=320)
@@ -97,6 +98,15 @@ def _authenticated_user(
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid or expired token", headers={"WWW-Authenticate": "Bearer"})
     return user
+
+
+def _user_from_token(token: str, db: Session) -> models.User | None:
+    try:
+        claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        user_id = int(claims["sub"])
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+        return None
+    return db.get(models.User, user_id)
 
 
 def _require_user_id(user_id: int, current_user: models.User) -> None:
@@ -290,11 +300,26 @@ async def _telemetry_payload(kp_storm_index: float | None = None, tles: list[dic
 
 
 @app.get("/api/telemetry")
-async def telemetry(kp_storm_index: float | None = None, kp_index: float | None = None) -> dict:
+async def telemetry(kp_storm_index: float | None = None, kp_index: float | None = None,
+                    current_user: models.User = Depends(_authenticated_user)) -> dict:
     override = kp_storm_index if kp_storm_index is not None else kp_index
     if override is not None and not 0 <= override <= 9:
         raise HTTPException(status_code=422, detail="kp_storm_index must be between 0 and 9")
     return await _telemetry_payload(override, get_cached_tles())
+
+
+@app.get("/api/preview/telemetry")
+async def preview_telemetry() -> dict:
+    """Expose a small, read-only sample for visitors who are not signed in."""
+    payload = await _telemetry_payload(tles=get_cached_tles())
+    return {
+        **payload,
+        "satellites": payload["satellites"][:PUBLIC_PREVIEW_OBJECTS],
+        "close_approaches": [],
+        "catalog_count": min(len(payload["satellites"]), PUBLIC_PREVIEW_OBJECTS),
+        "catalog_limit": PUBLIC_PREVIEW_OBJECTS,
+        "preview_only": True,
+    }
 
 
 @app.get("/api/alerts")
@@ -334,7 +359,7 @@ async def _refresh_screening_catalog(cache_key: tuple) -> None:
 
 
 @app.get("/api/screening")
-async def future_screening() -> dict:
+async def future_screening(current_user: models.User = Depends(_authenticated_user)) -> dict:
     """Return a cached 24-hour geometric screen and refresh it in the background."""
     global _screening_task
     catalog_info = get_tle_cache_info()
@@ -409,6 +434,17 @@ def remove_watchlist(user_id: int, norad_id: int, db: Session = Depends(get_db),
 async def telemetry_stream(websocket: WebSocket) -> None:
     await websocket.accept()
     try:
+        try:
+            auth_message = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+            token = auth_message.get("token") if isinstance(auth_message, dict) else None
+            with SessionLocal() as db:
+                user = _user_from_token(token, db) if isinstance(token, str) else None
+            if user is None:
+                await websocket.close(code=4401, reason="Authentication required")
+                return
+        except (asyncio.TimeoutError, ValueError, TypeError):
+            await websocket.close(code=4401, reason="Authentication required")
+            return
         # Fetch elements once per connection, then propagate them at a steady
         # two-second cadence without blocking on a remote feed each iteration.
         while True:

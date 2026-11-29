@@ -277,6 +277,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .profile-grid { align-items: start; }
 .profile-panel,.profile-watch { min-height: 0; }
 .profile-locked { min-height: 155px; }
+
+.access-required { min-height: 360px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 36px; text-align: center; background: radial-gradient(ellipse at 50% 25%, rgba(48, 137, 184, .1), transparent 58%); }
+.access-required > .auth-icon { width: 48px; height: 48px; display: grid; place-items: center; color: #68ccef; background: rgba(58, 160, 205, .12); border: 1px solid rgba(81, 188, 230, .2); border-radius: 14px; }
+.access-required > strong { color: #e2edf9; font-size: 17px; font-weight: 550; }
+.access-required > span:not(.auth-icon) { max-width: 430px; color: #8498b1; font-size: 12px; line-height: 1.7; }
+.access-required .primary-button { margin-top: 5px; }
+.access-required.compact { min-height: 220px; padding: 24px; }
+.access-required.compact > strong { font-size: 13px; }
+.access-required.compact > span:not(.auth-icon) { max-width: 300px; font-size: 10px; }
 .profile-watchlist .history-empty { min-height: 130px; }
 .profile-auth { padding-bottom: 18px; }
 .full-catalog table { min-width: 1040px; }
