@@ -111,7 +111,7 @@ sequenceDiagram
     API->>Solver: Propagate full catalog and screen
     Solver-->>UI: Full authenticated snapshot
     UI->>API: GET /api/screening + Bearer token
-    API-->>UI: Cached screen; refreshes in background when stale
+    API-->>UI: Cached screen, refreshed in background when stale
 ```
 
 ### Component responsibilities
