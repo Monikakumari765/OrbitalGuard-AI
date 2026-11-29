@@ -1,0 +1,8 @@
+html { min-width: 320px; min-height: 100%; background: #03060f; }
+body { min-width: 320px; min-height: 100vh; margin: 0; }
+body, #root { width: 100%; min-height: 100vh; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #62c9f1; outline-offset: 2px; }
+::selection { color: #f4fbff; background: rgba(41, 157, 207, .42); }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #26364b; border-radius: 8px; }
+::-webkit-scrollbar-track { background: transparent; }

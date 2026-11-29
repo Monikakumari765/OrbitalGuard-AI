@@ -1,0 +1,10 @@
+.git
+.github
+.vscode
+frontend/node_modules
+frontend/dist
+backend/venv
+backend/__pycache__
+backend/app/__pycache__
+backend/orbitalguard.db
+**/*.pyc
